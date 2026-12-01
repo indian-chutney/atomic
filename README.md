@@ -22,6 +22,8 @@ atomic refresh
 ## Timer controls (`atomic timer`)
 
 - `Ctrl+T`: set/change duration in minutes (starts a new session)
+- `m`: switch between regular and cycle timer modes (only while idle)
+- In cycle mode, `Ctrl+T` asks for focus duration, number of cycles, and break duration; completed focus intervals save separately and breaks are excluded.
 - `Ctrl+O`: choose subject (or unassigned)
 - `Space`: pause/resume
 - `d`: while paused, finish/save current session
@@ -34,6 +36,7 @@ Session accounting rules:
 - Completed productive time is stored as whole minutes using truncation (`floor`).
 - Sessions auto-save when countdown reaches zero.
 - Sessions can also be saved early with `d` while paused.
+- In cycle mode, `d` saves the paused focus interval and stops the cycle timer; completed focus intervals are already saved, and break time is never logged.
 - The timer screen uses a two-pane layout: a larger top animation pane and a lower info/control pane.
 - Countdown is rendered in a 3-line Future-style ASCII font in the lower pane.
 - Background animations are non-blocking, text-only, and cosmetic; they do not affect timing/accounting behavior.
