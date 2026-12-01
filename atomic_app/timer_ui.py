@@ -5,7 +5,7 @@ import datetime as dt
 import time
 from pathlib import Path
 
-from atomic_app.session import TimerSession
+from atomic_app.session import CycleSession, TimerSession
 from atomic_app.storage import add_session, load_data
 from atomic_app.timer_visuals import BackgroundAnimator, clip_text, format_countdown, render_ascii_countdown, split_layout
 
@@ -69,6 +69,40 @@ def _prompt_minutes(stdscr: curses.window) -> int | None:
         curses.curs_set(0)
 
 
+def _prompt_cycle_settings(stdscr: curses.window) -> tuple[int, int, int] | None:
+    prompts = (
+        "Focus duration (minutes): ",
+        "Number of cycles: ",
+        "Break duration (minutes): ",
+    )
+    h, w = stdscr.getmaxyx()
+    win_h = 8
+    win_w = min(max(max(map(len, prompts)) + 12, 38), w - 2)
+    win = curses.newwin(win_h, win_w, max((h - win_h) // 2, 0), max((w - win_w) // 2, 0))
+    win.box()
+    win.addstr(0, 2, " Cycle timer ")
+    win.addstr(5, 2, "Focus/cycles > 0; break >= 0.")
+
+    values: list[int] = []
+    curses.echo()
+    curses.curs_set(1)
+    try:
+        for row, prompt in enumerate(prompts, start=1):
+            win.addstr(row, 2, prompt)
+            win.refresh()
+            value = win.getstr(row, len(prompt) + 2, 8).decode("utf-8").strip()
+            values.append(int(value))
+        focus_minutes, cycles, break_minutes = values
+        if focus_minutes <= 0 or cycles <= 0 or break_minutes < 0:
+            return None
+        return focus_minutes, cycles, break_minutes
+    except (ValueError, UnicodeDecodeError, curses.error):
+        return None
+    finally:
+        curses.noecho()
+        curses.curs_set(0)
+
+
 def _select_subject(stdscr: curses.window, subjects: list[str], selected: str | None) -> str | None:
     options = ["<Unassigned>", *subjects]
     index = 0
@@ -109,7 +143,7 @@ def _select_subject(stdscr: curses.window, subjects: list[str], selected: str | 
             return selected
 
 
-def _confirm_exit(stdscr: curses.window) -> bool:
+def _confirm_exit(stdscr: curses.window, message: str = "The current unfinished session will be discarded.") -> bool:
     options = ["Yes, exit", "No, continue"]
     index = 1
 
@@ -122,7 +156,7 @@ def _confirm_exit(stdscr: curses.window) -> bool:
         win.keypad(True)
         win.box()
         win.addstr(1, 2, "Exit timer?")
-        win.addstr(2, 2, "The current unfinished session will be discarded.")
+        win.addstr(2, 2, message[: box_w - 4])
 
         for idx, label in enumerate(options):
             attr = curses.A_REVERSE if idx == index else curses.A_NORMAL
@@ -171,8 +205,9 @@ def _style_attr(style: str, palette: dict[str, int]) -> int:
 
 def _render_main(
     stdscr: curses.window,
-    session: TimerSession,
+    session: TimerSession | CycleSession,
     selected_subject: str | None,
+    timer_mode: str,
     status: str,
     animator: BackgroundAnimator,
     palette: dict[str, int],
@@ -188,7 +223,10 @@ def _render_main(
     divider_y = max(bottom.y - 1, 0)
     _safe_addstr(stdscr, divider_y, bottom.x, "─" * bottom.width, palette["dim"])
 
-    _safe_addstr(stdscr, bottom.y, bottom.x, "Atomic Timer", palette["bright"])
+    timer_label = timer_mode.title()
+    if isinstance(session, CycleSession):
+        timer_label = f"Cycle {session.current_cycle}/{session.cycles} - {session.phase.title()}"
+    _safe_addstr(stdscr, bottom.y, bottom.x, f"Atomic Timer | {timer_label}", palette["bright"])
 
     ascii_lines = render_ascii_countdown(session.remaining_seconds)
     ascii_width = max((len(line) for line in ascii_lines), default=0)
@@ -198,7 +236,10 @@ def _render_main(
 
     info_y = bottom.y + 5
     _safe_addstr(stdscr, info_y, bottom.x, f"Remaining: {format_countdown(session.remaining_seconds)}", palette["bright"])
-    _safe_addstr(stdscr, info_y + 1, bottom.x, f"Elapsed productive time: {format_countdown(int(session.elapsed_seconds))}", palette["base"])
+    elapsed_label = "Elapsed productive time"
+    if isinstance(session, CycleSession):
+        elapsed_label = "Elapsed focus time" if session.phase == "focus" else "Break elapsed"
+    _safe_addstr(stdscr, info_y + 1, bottom.x, f"{elapsed_label}: {format_countdown(int(session.elapsed_seconds))}", palette["base"])
     _safe_addstr(stdscr, info_y + 2, bottom.x, f"Subject: {selected_subject or 'Unassigned'}", palette["base"])
 
     mode = "Running" if session.running else "Paused"
@@ -214,7 +255,8 @@ def _render_main(
     )
 
     help_lines = [
-        "Ctrl+T set duration",
+        "Ctrl+T start timer",
+        "m switch mode",
         "Ctrl+O select subject",
         "Space pause/resume",
         "d save paused session",
@@ -235,21 +277,34 @@ def _run(stdscr: curses.window, base_path: Path) -> int:
     stdscr.keypad(True)
 
     session = TimerSession(total_minutes=0)
+    cycle_session: CycleSession | None = None
+    timer_mode = "regular"
     selected_subject: str | None = None
-    status = "Press Ctrl+T to set a duration."
+    status = "Press Ctrl+T to start a timer; m switches timer mode."
     animator = BackgroundAnimator(mode="off")
     palette = _build_palette()
 
     while True:
-        session.tick()
+        if cycle_session is not None:
+            completed_minutes = cycle_session.tick()
+            if completed_minutes is not None:
+                today = dt.date.today().isoformat()
+                add_session(base_path, today, cycle_session.subject, completed_minutes)
+                status = f"Saved {completed_minutes} minute(s) for {cycle_session.subject or 'Unassigned'}."
+            if cycle_session.finished:
+                cycle_session = None
+                session = TimerSession(total_minutes=0, subject=selected_subject)
+                status = "Cycle timer completed."
+        else:
+            session.tick()
+            if session.finished and session.started:
+                today = dt.date.today().isoformat()
+                add_session(base_path, today, session.subject, session.productive_minutes)
+                status = f"Saved {session.productive_minutes} minute(s) for {session.subject or 'Unassigned'}."
+                session = TimerSession(total_minutes=0, subject=selected_subject)
 
-        if session.finished and session.started:
-            today = dt.date.today().isoformat()
-            add_session(base_path, today, session.subject, session.productive_minutes)
-            status = f"Saved {session.productive_minutes} minute(s) for {session.subject or 'Unassigned'}."
-            session = TimerSession(total_minutes=0, subject=selected_subject)
-
-        _render_main(stdscr, session, selected_subject, status, animator, palette)
+        active_session = cycle_session if cycle_session is not None else session
+        _render_main(stdscr, active_session, selected_subject, timer_mode, status, animator, palette)
 
         try:
             key = stdscr.getch()
@@ -261,31 +316,54 @@ def _run(stdscr: curses.window, base_path: Path) -> int:
             continue
 
         if key == CTRL_T:
-            minutes = _prompt_minutes(stdscr)
-            if minutes is None:
-                status = "Duration unchanged. Enter a positive integer minute value."
+            if timer_mode == "cycle":
+                settings = _prompt_cycle_settings(stdscr)
+                if settings is None:
+                    status = "Cycle timer unchanged. Enter valid positive focus/cycle values and a non-negative break."
+                else:
+                    focus_minutes, cycles, break_minutes = settings
+                    cycle_session = CycleSession(focus_minutes, break_minutes, cycles, selected_subject)
+                    cycle_session.start()
+                    status = f"Cycle timer started: {cycles} cycle(s), {focus_minutes} focus minute(s), {break_minutes} break minute(s)."
             else:
-                session = TimerSession(total_minutes=minutes, subject=selected_subject)
-                session.start()
-                status = f"Timer started for {minutes} minute(s)."
+                minutes = _prompt_minutes(stdscr)
+                if minutes is None:
+                    status = "Duration unchanged. Enter a positive integer minute value."
+                else:
+                    session = TimerSession(total_minutes=minutes, subject=selected_subject)
+                    session.start()
+                    status = f"Timer started for {minutes} minute(s)."
         elif key == CTRL_O:
             data = load_data(base_path)
             subjects = sorted(data["subjects"].keys(), key=str.lower)
             selected_subject = _select_subject(stdscr, subjects, selected_subject)
-            if session.total_minutes == 0 or not session.started:
+            if cycle_session is None and (session.total_minutes == 0 or not session.started):
                 session.subject = selected_subject
             status = f"Subject set to {selected_subject or 'Unassigned'}."
         elif key == ord(" "):
-            if session.total_minutes <= 0:
+            active_session = cycle_session if cycle_session is not None else session
+            if active_session.total_minutes <= 0:
                 status = "Set a duration first with Ctrl+T."
-            elif session.running:
-                session.pause()
+            elif active_session.running:
+                active_session.pause()
                 status = "Paused. Press Space to resume or d to save."
-            elif not session.finished:
-                session.resume()
+            elif not active_session.finished:
+                active_session.resume()
                 status = "Resumed."
         elif key in (ord("d"), ord("D")):
-            if session.total_minutes <= 0 or not session.started:
+            if cycle_session is not None:
+                if cycle_session.phase == "break":
+                    status = "There is no focus interval to save during a break."
+                elif cycle_session.running:
+                    status = "Pause the timer before saving with d."
+                else:
+                    today = dt.date.today().isoformat()
+                    minutes = cycle_session.finish_early()
+                    add_session(base_path, today, cycle_session.subject, minutes or 0)
+                    status = f"Saved {minutes or 0} minute(s) for {cycle_session.subject or 'Unassigned'}; cycle timer stopped."
+                    cycle_session = None
+                    session = TimerSession(total_minutes=0, subject=selected_subject)
+            elif session.total_minutes <= 0 or not session.started:
                 status = "No active session to save."
             elif session.running:
                 status = "Pause the timer before saving with d."
@@ -295,12 +373,24 @@ def _run(stdscr: curses.window, base_path: Path) -> int:
                 status = f"Saved {session.productive_minutes} minute(s) for {session.subject or 'Unassigned'}."
                 session = TimerSession(total_minutes=0, subject=selected_subject)
         elif key in (ord("q"), ord("Q")):
-            if session.has_unsaved_work:
-                if _confirm_exit(stdscr):
+            active_session = cycle_session if cycle_session is not None else session
+            if active_session.has_unsaved_work:
+                message = (
+                    "Unfinished cycles will be discarded; completed focus intervals are saved."
+                    if cycle_session is not None
+                    else "The current unfinished session will be discarded."
+                )
+                if _confirm_exit(stdscr, message):
                     return 0
                 status = "Exit canceled."
             else:
                 return 0
+        elif key in (ord("m"), ord("M")):
+            if (cycle_session is not None and not cycle_session.finished) or session.started:
+                status = "Finish or save the active timer before switching modes."
+            else:
+                timer_mode = "cycle" if timer_mode == "regular" else "regular"
+                status = f"Timer mode: {timer_mode.title()}."
         elif key in (ord("b"), ord("B")):
             mode = animator.cycle_mode()
             status = f"Background mode: {mode}."

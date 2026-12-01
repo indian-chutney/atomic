@@ -65,3 +65,109 @@ class TimerSession:
     @property
     def has_unsaved_work(self) -> bool:
         return self.started and not self.finished and (self.running or self.elapsed_seconds > 0)
+
+
+@dataclass
+class CycleSession:
+    focus_minutes: int
+    break_minutes: int
+    cycles: int
+    subject: str | None = None
+    current_cycle: int = field(default=1, init=False)
+    phase: str = field(default="focus", init=False)
+    _timer: TimerSession = field(init=False, repr=False)
+    _started: bool = field(default=False, init=False, repr=False)
+    _finished: bool = field(default=False, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.focus_minutes = int(self.focus_minutes)
+        self.break_minutes = int(self.break_minutes)
+        self.cycles = int(self.cycles)
+        if self.focus_minutes <= 0 or self.break_minutes < 0 or self.cycles <= 0:
+            raise ValueError("Focus duration and cycles must be positive; break duration cannot be negative.")
+        self._timer = TimerSession(self.focus_minutes, self.subject)
+
+    def start(self, now: float | None = None) -> None:
+        self._started = True
+        self._timer.start(now=now)
+
+    def tick(self, now: float | None = None) -> int | None:
+        if self._finished:
+            return None
+
+        self._timer.tick(now=now)
+        if not self._timer.finished:
+            return None
+
+        if self.phase == "break":
+            self.current_cycle += 1
+            self.phase = "focus"
+            self._start_phase(now)
+            return None
+
+        productive_minutes = self._timer.productive_minutes
+        if self.current_cycle >= self.cycles:
+            self._finished = True
+        elif self.break_minutes:
+            self.phase = "break"
+            self._start_phase(now)
+        else:
+            self.current_cycle += 1
+            self._start_phase(now)
+        return productive_minutes
+
+    def _start_phase(self, now: float | None) -> None:
+        minutes = self.break_minutes if self.phase == "break" else self.focus_minutes
+        self._timer = TimerSession(minutes, self.subject)
+        self._timer.start(now=now)
+
+    def pause(self, now: float | None = None) -> None:
+        self._timer.pause(now=now)
+
+    def resume(self, now: float | None = None) -> None:
+        if not self._finished:
+            self._timer.resume(now=now)
+
+    def finish_early(self) -> int | None:
+        if self._finished:
+            return None
+        self._finished = True
+        if self.phase == "focus":
+            return self._timer.productive_minutes
+        return None
+
+    @property
+    def total_minutes(self) -> int:
+        return self._timer.total_minutes
+
+    @property
+    def elapsed_seconds(self) -> float:
+        return self._timer.elapsed_seconds
+
+    @property
+    def remaining_seconds(self) -> int:
+        return self._timer.remaining_seconds
+
+    @property
+    def productive_minutes(self) -> int:
+        return self._timer.productive_minutes
+
+    @property
+    def running(self) -> bool:
+        return self._timer.running
+
+    @property
+    def started(self) -> bool:
+        return self._started
+
+    @property
+    def finished(self) -> bool:
+        return self._finished
+
+    @property
+    def has_unsaved_work(self) -> bool:
+        return self._started and not self._finished and (
+            self._timer.running
+            or self.phase == "break"
+            or (self.phase == "focus" and self._timer.elapsed_seconds > 0)
+        )
