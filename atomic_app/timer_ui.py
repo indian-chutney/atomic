@@ -197,7 +197,6 @@ def _render_main(
         _safe_addstr_sparse(stdscr, bottom.y + 1 + row, art_x, line, palette["bright"])
 
     info_y = bottom.y + 5
-    _safe_addstr(stdscr, info_y, bottom.x, f"Remaining: {format_countdown(session.remaining_seconds)}", palette["bright"])
     _safe_addstr(stdscr, info_y + 1, bottom.x, f"Elapsed productive time: {format_countdown(int(session.elapsed_seconds))}", palette["base"])
     _safe_addstr(stdscr, info_y + 2, bottom.x, f"Subject: {selected_subject or 'Unassigned'}", palette["base"])
 
@@ -214,12 +213,7 @@ def _render_main(
     )
 
     help_lines = [
-        "Ctrl+T set duration",
-        "Ctrl+O select subject",
-        "Space pause/resume",
         "d save paused session",
-        "b background mode",
-        "q quit",
     ]
     _safe_addstr(stdscr, info_y + 4, bottom.x, " | ".join(help_lines), palette["dim"])
 

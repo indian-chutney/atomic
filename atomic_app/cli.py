@@ -35,7 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    base_path = Path.cwd()
+    base_path = Path("~/code/new_atomic/atomic").expanduser()
 
     if args.command == "timer":
         return run_timer(base_path)

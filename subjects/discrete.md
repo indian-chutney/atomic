@@ -1,0 +1,63 @@
+- [x]  Propositional Logic — 1.1
+- [x]  Applications of Propositional Logic — 1.2
+- [x]  Propositional Equivalences — 1.3
+- [x]  Truth tables, tautology, contradiction, implication, equivalence
+- [x]  GATE PYQs — Logic
+- [x]  Predicates and Quantifiers — 1.4
+- [x]  Nested Quantifiers — 1.5
+- [x]  Rules of Inference — 1.6
+- [x]  Negation of quantified statements
+- [ ]  GATE PYQs — First-Order Logic
+- [x]  Sets — 2.1
+- [x]  Set Operations — 2.2
+- [x]  Functions — 2.3
+- [x]  Injective, surjective, bijective functions
+- [x]  Function composition and inverse
+- [ ]  GATE PYQs — Sets & Functions
+- [x]  Relations and Their Properties — 9.1
+- [x]  Representing Relations — 9.3
+- [x]  Closures of Relations — 9.4
+- [x]  Equivalence Relations — 9.5
+- [x]  Equivalence classes and partitions
+- [ ]  GATE PYQs — Relations
+- [x]  Partial Orderings — 9.6
+- [x]  Posets
+- [x]  Hasse diagrams
+- [x]  Minimal/maximal elements
+- [x]  Least/greatest elements
+- [x]  Upper/lower bounds
+- [x]  LUB/GLB
+- [x]  Lattices
+- [x]  Sublattices, bounded, complemented and distributive lattices
+- [ ]  GATE PYQs — Posets & Lattices
+- [x]  Monoids
+- [x]  Semigroups
+- [x]  Groups
+- [x]  Abelian groups
+- [x]  Subgroups
+- [x]  Cyclic groups
+- [x]  Order of an element/group
+- [x]  Group properties and examples
+- [x]  GATE PYQs — Algebraic Structures
+- [x]  Graphs and Graph Models — 10.1
+- [x]  Graph Terminology and Special Graphs — 10.2
+- [x]  Graph Representation and Isomorphism — 10.3
+- [ ]  Connectivity — 10.4
+- [ ]  Euler and Hamilton Paths — 10.5
+- [x]  Matching
+- [x]  Bipartite matching
+- [x]  Hall's theorem
+- [ ]  GATE PYQs — Graphs & Connectivity
+- [ ]  Shortest-Path Problems — 10.6
+- [ ]  Planar Graphs — 10.7
+- [ ]  Graph Colouring — 10.8
+- [ ]  Chromatic number
+- [x]  Bipartite graphs and 2-colouring
+- [ ]  Counting — 6.1–6.5
+- [ ]  Pigeonhole Principle
+- [ ]  Permutations & Combinations
+- [ ]  Binomial coefficients
+- [ ]  Generalized counting
+- [ ]  Recurrence Relations — 8.1–8.2
+- [ ]  Generating Functions — 8.4
+- [ ]  GATE PYQs — Graphs, Counting, Recurrences & Generating Functions
