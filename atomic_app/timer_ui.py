@@ -208,11 +208,10 @@ def _style_attr(style: str, palette: dict[str, int]) -> int:
 def _format_expected_completion(
     session: TimerSession | CycleSession, now: dt.datetime | None = None
 ) -> str:
-    if not session.started or session.finished:
+    if not session.started:
         return "--"
-    current_time = dt.datetime.now() if now is None else now
-    completion = current_time + dt.timedelta(seconds=session.time_until_completion_seconds)
-    return completion.strftime("%Y-%m-%d %H:%M:%S")
+    completion = session.expected_completion_at(now)
+    return completion.strftime("%H:%M") if completion is not None else "--"
 
 
 def _render_main(

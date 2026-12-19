@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 
 @dataclass
@@ -13,6 +14,8 @@ class TimerSession:
     running: bool = False
     started: bool = False
     _last_tick: float = field(default=0.0, init=False, repr=False)
+    _expected_completion_at: datetime | None = field(default=None, init=False, repr=False)
+    _pause_started_at: datetime | None = field(default=None, init=False, repr=False)
 
     def set_duration(self, minutes: int) -> None:
         self.total_minutes = max(int(minutes), 0)
@@ -25,10 +28,13 @@ class TimerSession:
     def total_seconds(self) -> int:
         return self.total_minutes * 60
 
-    def start(self, now: float | None = None) -> None:
+    def start(self, now: float | None = None, wall_now: datetime | None = None) -> None:
         self.started = True
         self.running = True
         self._last_tick = time.monotonic() if now is None else now
+        current_time = datetime.now() if wall_now is None else wall_now
+        self._expected_completion_at = current_time + timedelta(seconds=self.total_seconds)
+        self._pause_started_at = None
 
     def tick(self, now: float | None = None) -> None:
         if not self.running:
@@ -40,15 +46,29 @@ class TimerSession:
         if self.elapsed_seconds >= self.total_seconds:
             self.running = False
 
-    def pause(self, now: float | None = None) -> None:
+    def pause(self, now: float | None = None, wall_now: datetime | None = None) -> None:
         self.tick(now=now)
         self.running = False
+        if self.started and not self.finished:
+            self._pause_started_at = datetime.now() if wall_now is None else wall_now
 
-    def resume(self, now: float | None = None) -> None:
+    def resume(self, now: float | None = None, wall_now: datetime | None = None) -> None:
         if self.finished:
             return
+        current_time = datetime.now() if wall_now is None else wall_now
+        if self._pause_started_at is not None and self._expected_completion_at is not None:
+            self._expected_completion_at += current_time - self._pause_started_at
+            self._pause_started_at = None
         self.running = True
         self._last_tick = time.monotonic() if now is None else now
+
+    def expected_completion_at(self, now: datetime | None = None) -> datetime | None:
+        if self._expected_completion_at is None:
+            return None
+        if self._pause_started_at is None:
+            return self._expected_completion_at
+        current_time = datetime.now() if now is None else now
+        return self._expected_completion_at + (current_time - self._pause_started_at)
 
     @property
     def finished(self) -> bool:
@@ -84,6 +104,8 @@ class CycleSession:
     _timer: TimerSession = field(init=False, repr=False)
     _started: bool = field(default=False, init=False, repr=False)
     _finished: bool = field(default=False, init=False, repr=False)
+    _expected_completion_at: datetime | None = field(default=None, init=False, repr=False)
+    _pause_started_at: datetime | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.focus_minutes = int(self.focus_minutes)
@@ -93,9 +115,15 @@ class CycleSession:
             raise ValueError("Focus duration and cycles must be positive; break duration cannot be negative.")
         self._timer = TimerSession(self.focus_minutes, self.subject)
 
-    def start(self, now: float | None = None) -> None:
+    def start(self, now: float | None = None, wall_now: datetime | None = None) -> None:
         self._started = True
         self._timer.start(now=now)
+        current_time = datetime.now() if wall_now is None else wall_now
+        total_seconds = (
+            self.cycles * self.focus_minutes + (self.cycles - 1) * self.break_minutes
+        ) * 60
+        self._expected_completion_at = current_time + timedelta(seconds=total_seconds)
+        self._pause_started_at = None
 
     def tick(self, now: float | None = None) -> int | None:
         if self._finished:
@@ -127,12 +155,26 @@ class CycleSession:
         self._timer = TimerSession(minutes, self.subject)
         self._timer.start(now=now)
 
-    def pause(self, now: float | None = None) -> None:
+    def pause(self, now: float | None = None, wall_now: datetime | None = None) -> None:
         self._timer.pause(now=now)
-
-    def resume(self, now: float | None = None) -> None:
         if not self._finished:
+            self._pause_started_at = datetime.now() if wall_now is None else wall_now
+
+    def resume(self, now: float | None = None, wall_now: datetime | None = None) -> None:
+        if not self._finished:
+            current_time = datetime.now() if wall_now is None else wall_now
+            if self._pause_started_at is not None and self._expected_completion_at is not None:
+                self._expected_completion_at += current_time - self._pause_started_at
+                self._pause_started_at = None
             self._timer.resume(now=now)
+
+    def expected_completion_at(self, now: datetime | None = None) -> datetime | None:
+        if self._expected_completion_at is None:
+            return None
+        if self._pause_started_at is None:
+            return self._expected_completion_at
+        current_time = datetime.now() if now is None else now
+        return self._expected_completion_at + (current_time - self._pause_started_at)
 
     def finish_early(self) -> int | None:
         if self._finished:

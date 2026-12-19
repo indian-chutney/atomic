@@ -71,12 +71,27 @@ def test_time_until_completion_includes_unfinished_cycles_and_breaks() -> None:
 
 def test_expected_completion_moves_later_while_paused() -> None:
     session = TimerSession(total_minutes=10)
-    session.start(now=0.0)
-    session.pause(now=60.0)
     now = dt.datetime(2026, 12, 19, 9, 0)
+    session.start(now=0.0, wall_now=now)
+    initial_estimate = _format_expected_completion(session, now)
 
-    first_estimate = _format_expected_completion(session, now)
-    later_estimate = _format_expected_completion(session, now + dt.timedelta(minutes=5))
+    session.pause(now=60.0, wall_now=now + dt.timedelta(minutes=1))
+    paused_estimate = _format_expected_completion(session, now + dt.timedelta(minutes=5))
+    session.resume(now=300.0, wall_now=now + dt.timedelta(minutes=5))
+    resumed_estimate = _format_expected_completion(session, now + dt.timedelta(minutes=10))
 
-    assert first_estimate == "2026-12-19 09:09:00"
-    assert later_estimate == "2026-12-19 09:14:00"
+    assert initial_estimate == "09:10"
+    assert paused_estimate == "09:14"
+    assert resumed_estimate == "09:14"
+
+
+def test_cycle_eta_stays_fixed_while_running_and_advances_while_paused() -> None:
+    cycle = CycleSession(focus_minutes=1, break_minutes=1, cycles=2)
+    now = dt.datetime(2026, 12, 19, 9, 0)
+    cycle.start(now=0.0, wall_now=now)
+
+    assert _format_expected_completion(cycle, now + dt.timedelta(seconds=30)) == "09:03"
+    cycle.pause(now=30.0, wall_now=now + dt.timedelta(seconds=30))
+    assert _format_expected_completion(cycle, now + dt.timedelta(seconds=90)) == "09:04"
+    cycle.resume(now=90.0, wall_now=now + dt.timedelta(seconds=90))
+    assert _format_expected_completion(cycle, now + dt.timedelta(minutes=5)) == "09:04"
