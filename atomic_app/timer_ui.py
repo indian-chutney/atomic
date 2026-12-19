@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import curses
 import datetime as dt
+import subprocess
 import time
 from pathlib import Path
 
 from atomic_app.session import CycleSession, TimerSession
 from atomic_app.storage import add_session, load_data
+from atomic_app.timer_audio import play_completion_sound
 from atomic_app.timer_visuals import BackgroundAnimator, clip_text, format_countdown, render_ascii_countdown, split_layout
 
 CTRL_T = 20
@@ -203,6 +205,15 @@ def _style_attr(style: str, palette: dict[str, int]) -> int:
     return palette["base"]
 
 
+def _format_expected_completion(
+    session: TimerSession | CycleSession, now: dt.datetime | None = None
+) -> str:
+    if not session.started:
+        return "--"
+    completion = session.expected_completion_at(now)
+    return completion.strftime("%H:%M") if completion is not None else "--"
+
+
 def _render_main(
     stdscr: curses.window,
     session: TimerSession | CycleSession,
@@ -236,7 +247,14 @@ def _render_main(
 
     info_y = bottom.y + 5
 
-    _safe_addstr(stdscr, info_y, bottom.x, f"Remaining: {format_countdown(session.remaining_seconds)}", palette["bright"])
+    expected_completion = _format_expected_completion(session)
+    _safe_addstr(
+        stdscr,
+        info_y,
+        bottom.x,
+        f"Remaining: {format_countdown(session.remaining_seconds)} | Expected completion: {expected_completion}",
+        palette["bright"],
+    )
     elapsed_label = "Elapsed productive time"
     if isinstance(session, CycleSession):
         elapsed_label = "Elapsed focus time" if session.phase == "focus" else "Break elapsed"
@@ -282,24 +300,42 @@ def _run(stdscr: curses.window, base_path: Path) -> int:
     status = "Press Ctrl+T to start a timer; m switches timer mode."
     animator = BackgroundAnimator(mode="off")
     palette = _build_palette()
+    audio_processes: list[subprocess.Popen[bytes]] = []
+
+    def play_sound(filename: str) -> None:
+        nonlocal status
+        process, error = play_completion_sound(base_path, filename)
+        if process is not None:
+            audio_processes.append(process)
+        if error:
+            status = f"{status} Audio: {error}"
 
     while True:
+        audio_processes[:] = [process for process in audio_processes if process.poll() is None]
         if cycle_session is not None:
+            previous_phase = cycle_session.phase
             completed_minutes = cycle_session.tick()
+            sound_to_play: str | None = None
             if completed_minutes is not None:
                 today = dt.date.today().isoformat()
                 add_session(base_path, today, cycle_session.subject, completed_minutes)
                 status = f"Saved {completed_minutes} minute(s) for {cycle_session.subject or 'Unassigned'}."
+                sound_to_play = "finish.mp3"
+            elif previous_phase == "break" and cycle_session.phase == "focus":
+                sound_to_play = "break_finish.mp3"
             if cycle_session.finished:
                 cycle_session = None
                 session = TimerSession(total_minutes=0, subject=selected_subject)
                 status = "Cycle timer completed."
+            if sound_to_play is not None:
+                play_sound(sound_to_play)
         else:
             session.tick()
             if session.finished and session.started:
                 today = dt.date.today().isoformat()
                 add_session(base_path, today, session.subject, session.productive_minutes)
                 status = f"Saved {session.productive_minutes} minute(s) for {session.subject or 'Unassigned'}."
+                play_sound("finish.mp3")
                 session = TimerSession(total_minutes=0, subject=selected_subject)
 
         active_session = cycle_session if cycle_session is not None else session

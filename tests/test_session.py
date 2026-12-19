@@ -1,4 +1,7 @@
+import datetime as dt
+
 from atomic_app.session import CycleSession, TimerSession
+from atomic_app.timer_ui import _format_expected_completion
 
 
 def test_paused_time_is_not_counted() -> None:
@@ -51,3 +54,44 @@ def test_cycle_without_break_starts_the_next_focus_interval_immediately() -> Non
     assert cycle.running
     assert cycle.tick(now=120.0) == 1
     assert cycle.finished
+
+
+def test_time_until_completion_includes_unfinished_cycles_and_breaks() -> None:
+    cycle = CycleSession(focus_minutes=1, break_minutes=1, cycles=2)
+    cycle.start(now=0.0)
+
+    assert cycle.time_until_completion_seconds == 180
+    assert cycle.tick(now=60.0) == 1
+    assert cycle.phase == "break"
+    assert cycle.time_until_completion_seconds == 120
+
+    cycle.tick(now=90.0)
+    assert cycle.time_until_completion_seconds == 90
+
+
+def test_expected_completion_moves_later_while_paused() -> None:
+    session = TimerSession(total_minutes=10)
+    now = dt.datetime(2026, 12, 19, 9, 0)
+    session.start(now=0.0, wall_now=now)
+    initial_estimate = _format_expected_completion(session, now)
+
+    session.pause(now=60.0, wall_now=now + dt.timedelta(minutes=1))
+    paused_estimate = _format_expected_completion(session, now + dt.timedelta(minutes=5))
+    session.resume(now=300.0, wall_now=now + dt.timedelta(minutes=5))
+    resumed_estimate = _format_expected_completion(session, now + dt.timedelta(minutes=10))
+
+    assert initial_estimate == "09:10"
+    assert paused_estimate == "09:14"
+    assert resumed_estimate == "09:14"
+
+
+def test_cycle_eta_stays_fixed_while_running_and_advances_while_paused() -> None:
+    cycle = CycleSession(focus_minutes=1, break_minutes=1, cycles=2)
+    now = dt.datetime(2026, 12, 19, 9, 0)
+    cycle.start(now=0.0, wall_now=now)
+
+    assert _format_expected_completion(cycle, now + dt.timedelta(seconds=30)) == "09:03"
+    cycle.pause(now=30.0, wall_now=now + dt.timedelta(seconds=30))
+    assert _format_expected_completion(cycle, now + dt.timedelta(seconds=90)) == "09:04"
+    cycle.resume(now=90.0, wall_now=now + dt.timedelta(seconds=90))
+    assert _format_expected_completion(cycle, now + dt.timedelta(minutes=5)) == "09:04"
