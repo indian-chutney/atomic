@@ -24,6 +24,8 @@ atomic refresh
 - `Ctrl+T`: set/change duration in minutes (starts a new session)
 - `m`: switch between regular and cycle timer modes (only while idle)
 - In cycle mode, `Ctrl+T` asks for focus duration, number of cycles, and break duration; completed focus intervals save separately and breaks are excluded.
+- The timer displays an expected completion date and time; this estimate moves later while the timer is paused.
+- Place `finish.mp3` and `break_finish.mp3` in the project directory. Focus/regular timer completion plays `finish.mp3`; cycle breaks play `break_finish.mp3`. Playback uses the first available `ffplay`, `mpg123`, `mpv`, or `cvlc` command.
 - `Ctrl+O`: choose subject (or unassigned)
 - `Space`: pause/resume
 - `d`: while paused, finish/save current session

@@ -1,4 +1,7 @@
+import datetime as dt
+
 from atomic_app.session import CycleSession, TimerSession
+from atomic_app.timer_ui import _format_expected_completion
 
 
 def test_paused_time_is_not_counted() -> None:
@@ -51,3 +54,29 @@ def test_cycle_without_break_starts_the_next_focus_interval_immediately() -> Non
     assert cycle.running
     assert cycle.tick(now=120.0) == 1
     assert cycle.finished
+
+
+def test_time_until_completion_includes_unfinished_cycles_and_breaks() -> None:
+    cycle = CycleSession(focus_minutes=1, break_minutes=1, cycles=2)
+    cycle.start(now=0.0)
+
+    assert cycle.time_until_completion_seconds == 180
+    assert cycle.tick(now=60.0) == 1
+    assert cycle.phase == "break"
+    assert cycle.time_until_completion_seconds == 120
+
+    cycle.tick(now=90.0)
+    assert cycle.time_until_completion_seconds == 90
+
+
+def test_expected_completion_moves_later_while_paused() -> None:
+    session = TimerSession(total_minutes=10)
+    session.start(now=0.0)
+    session.pause(now=60.0)
+    now = dt.datetime(2026, 12, 19, 9, 0)
+
+    first_estimate = _format_expected_completion(session, now)
+    later_estimate = _format_expected_completion(session, now + dt.timedelta(minutes=5))
+
+    assert first_estimate == "2026-12-19 09:09:00"
+    assert later_estimate == "2026-12-19 09:14:00"

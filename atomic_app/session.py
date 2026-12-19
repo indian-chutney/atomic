@@ -59,6 +59,12 @@ class TimerSession:
         return max(self.total_seconds - math.floor(self.elapsed_seconds), 0)
 
     @property
+    def time_until_completion_seconds(self) -> int:
+        if not self.started or self.finished:
+            return 0
+        return self.remaining_seconds
+
+    @property
     def productive_minutes(self) -> int:
         return max(math.floor(self.elapsed_seconds / 60), 0)
 
@@ -147,6 +153,21 @@ class CycleSession:
     @property
     def remaining_seconds(self) -> int:
         return self._timer.remaining_seconds
+
+    @property
+    def time_until_completion_seconds(self) -> int:
+        if not self._started or self._finished:
+            return 0
+
+        future_cycles = self.cycles - self.current_cycle
+        if self.phase == "focus":
+            future_seconds = future_cycles * (self.focus_minutes + self.break_minutes) * 60
+        else:
+            future_seconds = (
+                future_cycles * self.focus_minutes
+                + max(future_cycles - 1, 0) * self.break_minutes
+            ) * 60
+        return self.remaining_seconds + future_seconds
 
     @property
     def productive_minutes(self) -> int:
