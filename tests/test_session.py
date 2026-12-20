@@ -56,6 +56,61 @@ def test_cycle_without_break_starts_the_next_focus_interval_immediately() -> Non
     assert cycle.finished
 
 
+def test_cycle_skip_and_regain_preserves_focus_and_is_once_per_run() -> None:
+    cycle = CycleSession(focus_minutes=1, break_minutes=1, cycles=3)
+    cycle.start(now=0.0)
+    assert cycle.tick(now=60.0) == 1
+    assert cycle.phase == "break"
+    assert cycle.can_skip_break_and_regain(now=69.9)
+    assert not cycle.can_skip_break_and_regain(now=70.0)
+
+    assert cycle.skip_break_and_regain(now=65.0)
+    assert cycle.current_cycle == 2
+    assert cycle.phase == "focus"
+    assert cycle.can_regain_break(now=94.9)
+    assert not cycle.can_regain_break(now=95.0)
+
+    assert cycle.regain_break(now=80.0)
+    assert cycle.phase == "break"
+    assert cycle.current_cycle == 2
+    assert cycle.time_until_completion_seconds == 225
+
+    assert cycle.tick(now=140.0) is None
+    assert cycle.phase == "focus"
+    assert cycle.current_cycle == 2
+    assert cycle.elapsed_seconds == 15
+    assert cycle.tick(now=185.0) == 1
+    assert cycle.phase == "break"
+    assert cycle.current_cycle == 2
+    assert not cycle.can_skip_break_and_regain(now=185.0)
+
+
+def test_cycle_skip_and_regain_windows_expire_while_paused() -> None:
+    cycle = CycleSession(focus_minutes=1, break_minutes=1, cycles=2)
+    cycle.start(now=0.0)
+    assert cycle.tick(now=60.0) == 1
+    cycle.pause(now=61.0)
+    assert not cycle.can_skip_break_and_regain(now=70.0)
+
+    cycle = CycleSession(focus_minutes=1, break_minutes=1, cycles=2)
+    cycle.start(now=0.0)
+    assert cycle.tick(now=60.0) == 1
+    assert cycle.skip_break_and_regain(now=65.0)
+    cycle.pause(now=70.0)
+    assert cycle.can_regain_break(now=94.9)
+    assert not cycle.can_regain_break(now=95.0)
+
+
+def test_cycle_skip_consumes_allowance_even_without_regaining_break() -> None:
+    cycle = CycleSession(focus_minutes=1, break_minutes=1, cycles=3)
+    cycle.start(now=0.0)
+    assert cycle.tick(now=60.0) == 1
+    assert cycle.skip_break_and_regain(now=65.0)
+    assert cycle.tick(now=125.0) == 1
+    assert cycle.phase == "break"
+    assert not cycle.can_skip_break_and_regain(now=125.0)
+
+
 def test_time_until_completion_includes_unfinished_cycles_and_breaks() -> None:
     cycle = CycleSession(focus_minutes=1, break_minutes=1, cycles=2)
     cycle.start(now=0.0)

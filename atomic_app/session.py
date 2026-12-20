@@ -106,6 +106,10 @@ class CycleSession:
     _finished: bool = field(default=False, init=False, repr=False)
     _expected_completion_at: datetime | None = field(default=None, init=False, repr=False)
     _pause_started_at: datetime | None = field(default=None, init=False, repr=False)
+    _phase_started_at: float = field(default=0.0, init=False, repr=False)
+    _regain_deadline: float | None = field(default=None, init=False, repr=False)
+    _regain_used: bool = field(default=False, init=False, repr=False)
+    _held_focus_timer: TimerSession | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.focus_minutes = int(self.focus_minutes)
@@ -117,7 +121,9 @@ class CycleSession:
 
     def start(self, now: float | None = None, wall_now: datetime | None = None) -> None:
         self._started = True
-        self._timer.start(now=now)
+        current = time.monotonic() if now is None else now
+        self._timer.start(now=current)
+        self._phase_started_at = current
         current_time = datetime.now() if wall_now is None else wall_now
         total_seconds = (
             self.cycles * self.focus_minutes + (self.cycles - 1) * self.break_minutes
@@ -129,14 +135,22 @@ class CycleSession:
         if self._finished:
             return None
 
-        self._timer.tick(now=now)
+        current = time.monotonic() if now is None else now
+        self._timer.tick(now=current)
         if not self._timer.finished:
             return None
 
         if self.phase == "break":
-            self.current_cycle += 1
-            self.phase = "focus"
-            self._start_phase(now)
+            if self._held_focus_timer is not None:
+                self.phase = "focus"
+                self._timer = self._held_focus_timer
+                self._held_focus_timer = None
+                self._timer.resume(now=current)
+                self._phase_started_at = current
+            else:
+                self.current_cycle += 1
+                self.phase = "focus"
+                self._start_phase(current)
             return None
 
         productive_minutes = self._timer.productive_minutes
@@ -144,16 +158,87 @@ class CycleSession:
             self._finished = True
         elif self.break_minutes:
             self.phase = "break"
-            self._start_phase(now)
+            self._start_phase(current)
         else:
             self.current_cycle += 1
-            self._start_phase(now)
+            self._start_phase(current)
         return productive_minutes
 
     def _start_phase(self, now: float | None) -> None:
+        current = time.monotonic() if now is None else now
         minutes = self.break_minutes if self.phase == "break" else self.focus_minutes
         self._timer = TimerSession(minutes, self.subject)
-        self._timer.start(now=now)
+        self._timer.start(now=current)
+        self._phase_started_at = current
+
+    def can_skip_break_and_regain(self, now: float | None = None) -> bool:
+        current = time.monotonic() if now is None else now
+        return (
+            self._started
+            and not self._finished
+            and self.phase == "break"
+            and self.break_minutes > 0
+            and not self._regain_used
+            and 0 <= current - self._phase_started_at < 10
+        )
+
+    def skip_break_and_regain(self, now: float | None = None) -> bool:
+        current = time.monotonic() if now is None else now
+        self._timer.tick(now=current)
+        if not self.can_skip_break_and_regain(now=current):
+            return False
+
+        self._apply_pause_to_completion_estimate()
+        if self._expected_completion_at is not None:
+            self._expected_completion_at -= timedelta(seconds=self._timer.remaining_seconds)
+
+        self._regain_used = True
+        self.current_cycle += 1
+        self.phase = "focus"
+        self._timer = TimerSession(self.focus_minutes, self.subject)
+        self._timer.start(now=current)
+        self._phase_started_at = current
+        self._regain_deadline = current + self.focus_minutes * 30
+        return True
+
+    def can_regain_break(self, now: float | None = None) -> bool:
+        current = time.monotonic() if now is None else now
+        return (
+            self._started
+            and not self._finished
+            and self.phase == "focus"
+            and self._regain_used
+            and self._held_focus_timer is None
+            and self._regain_deadline is not None
+            and current < self._regain_deadline
+            and self.break_minutes > 0
+        )
+
+    def regain_break(self, now: float | None = None, wall_now: datetime | None = None) -> bool:
+        current = time.monotonic() if now is None else now
+        self._timer.tick(now=current)
+        if not self.can_regain_break(now=current) or self._timer.finished:
+            return False
+
+        self._apply_pause_to_completion_estimate(wall_now=wall_now)
+        self._timer.pause(now=current, wall_now=wall_now)
+        self._held_focus_timer = self._timer
+        self.phase = "break"
+        self._timer = TimerSession(self.break_minutes, self.subject)
+        self._timer.start(now=current, wall_now=wall_now)
+        self._phase_started_at = current
+        self._regain_deadline = None
+        if self._expected_completion_at is not None:
+            self._expected_completion_at += timedelta(seconds=self.break_minutes * 60)
+        return True
+
+    def _apply_pause_to_completion_estimate(self, wall_now: datetime | None = None) -> None:
+        if self._pause_started_at is None:
+            return
+        current_time = datetime.now() if wall_now is None else wall_now
+        if self._expected_completion_at is not None:
+            self._expected_completion_at += current_time - self._pause_started_at
+        self._pause_started_at = None
 
     def pause(self, now: float | None = None, wall_now: datetime | None = None) -> None:
         self._timer.pause(now=now)
@@ -204,12 +289,17 @@ class CycleSession:
         future_cycles = self.cycles - self.current_cycle
         if self.phase == "focus":
             future_seconds = future_cycles * (self.focus_minutes + self.break_minutes) * 60
+        elif self._held_focus_timer is not None:
+            future_seconds = future_cycles * (self.focus_minutes + self.break_minutes) * 60
         else:
             future_seconds = (
                 future_cycles * self.focus_minutes
                 + max(future_cycles - 1, 0) * self.break_minutes
             ) * 60
-        return self.remaining_seconds + future_seconds
+        held_focus_seconds = (
+            self._held_focus_timer.remaining_seconds if self._held_focus_timer is not None else 0
+        )
+        return self.remaining_seconds + held_focus_seconds + future_seconds
 
     @property
     def productive_minutes(self) -> int:
