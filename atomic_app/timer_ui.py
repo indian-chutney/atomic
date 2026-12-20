@@ -273,14 +273,15 @@ def _render_main(
         palette["base"],
     )
 
-    help_lines = [
-        "Ctrl+T start timer",
-        "m switch mode",
-        "Ctrl+O select subject",
-        "Space pause/resume",
-        "d save paused session",
-    ]
-    _safe_addstr(stdscr, info_y + 4, bottom.x, " | ".join(help_lines), palette["dim"])
+    if isinstance(session, CycleSession):
+        controls = "Ctrl+T timer | m mode | Ctrl+O | Space pause | d save"
+        if session.can_skip_break_and_regain():
+            controls += " | s skip+regain"
+        elif session.can_regain_break():
+            controls += " | r regain"
+    else:
+        controls = "Ctrl+T start timer | m switch mode | Ctrl+O select subject | Space pause/resume | d save"
+    _safe_addstr(stdscr, info_y + 4, bottom.x, controls, palette["dim"])
 
     if status:
         _safe_addstr(stdscr, info_y + 5, bottom.x, status, palette["base"])
@@ -375,6 +376,20 @@ def _run(stdscr: curses.window, base_path: Path) -> int:
             if cycle_session is None and (session.total_minutes == 0 or not session.started):
                 session.subject = selected_subject
             status = f"Subject set to {selected_subject or 'Unassigned'}."
+        elif key in (ord("s"), ord("S")):
+            if cycle_session is not None and cycle_session.skip_break_and_regain():
+                status = "Break skipped. Press r during the first half of this focus interval to regain it."
+            elif cycle_session is None:
+                status = "Skip + regain is only available in cycle mode."
+            else:
+                status = "Skip + regain is available only in the first 10 seconds of a cycle break, once per run."
+        elif key in (ord("r"), ord("R")):
+            if cycle_session is not None and cycle_session.regain_break():
+                status = "Break regained. The current focus interval will resume afterward."
+            elif cycle_session is None:
+                status = "Regain break is only available in cycle mode."
+            else:
+                status = "Regain break is available only during the first half of the focus interval immediately after skipping a break."
         elif key == ord(" "):
             active_session = cycle_session if cycle_session is not None else session
             if active_session.total_minutes <= 0:
